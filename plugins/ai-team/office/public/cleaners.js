@@ -47,7 +47,7 @@ export const SPOTS = [
 ];
 
 export const LINES = {
-  common: ['오늘 청소하기 힘드네…', '사무실 좀 깨끗이 쓰지~', '아이고 허리야', '다들 일은 열심히 하네', '커피 한 잔 하고 싶다', '오늘은 일찍 끝내야지'],
+  common: ['오늘 청소하기 힘드네…', '사무실 좀 깨끗이 쓰지~', { text: '아이고 허리야', pose: 'talk' }, '다들 일은 열심히 하네', '커피 한 잔 하고 싶다', '오늘은 일찍 끝내야지'],
   broom: ['먼지가 왜 이렇게 많아', '발 좀 들어 봐요~', '이게 다 코드 부스러기야?'],
   duster: ['모니터 위에 먼지 봐라', '키보드는 언제 닦은 거야'],
   trash: ['휴지통이 꽉 찼네', '커피 컵은 분리수거 좀 하지', '또 버그 잔뜩 버렸구먼'],
@@ -55,6 +55,9 @@ export const LINES = {
   window: ['창문이 뿌옇네', '날씨는 좋구먼', '반짝반짝해야지'],
   leaving: ['다 했다, 가자~', '다음 층 가야지'],
 };
+/** A line is a string, or { text, pose } when she acts it out (pose 'talk' = hand on the lower back, front scenes only). */
+export const lineText = l => (typeof l === 'string' ? l : l.text);
+const linePose = l => (typeof l === 'string' ? null : l.pose || null);
 const TOOL = { broom: 'broom', duster: 'duster', window: 'spray', pantry: 'spray', trash: 'bag' };
 
 // ---------- plan (pure) ----------
@@ -134,7 +137,9 @@ export function cleanerAt(c, t, { still = false } = {}) {
       if (want <= d) { const f = d ? want / d : 1; x = a.x + (b.x - a.x) * f; y = a.y + (b.y - a.y) * f; want = 0; break; }
       want -= d; x = b.x; y = b.y;
     }
-    const next = c.legs[k + 1]?.spot, did = c.legs.slice(0, k).some(l => l.spot?.scene === 'trash');
+    let did = false;
+    for (let i = 0; i < k; i++) if (c.legs[i].spot?.scene === 'trash') { did = true; break; }
+    const next = c.legs[k + 1]?.spot;
     const carry = leg.exit ? (did ? 'bag' : TOOL[c.legs[k - 1]?.spot?.scene] || null) : TOOL[next?.scene] || null;
     return { x, y, walking: !still, left, scene: leg.exit ? 'leaving' : null, spot: null, mt: t - leg.t0, dur: leg.t1 - leg.t0, carry, enter: !!leg.enter, exit: !!leg.exit };
   }
@@ -146,11 +151,16 @@ export function cleanerAt(c, t, { still = false } = {}) {
 
 // ---------- speech (pure, rng injected) ----------
 /** Each cleaner gets a roll every 8–12 s with her own 30–40 % chance; only one talks at a time, for TALK_MS; the line
- *  matches her scene 70 % of the time (always when leaving), never the line just said by anyone or by her last time. */
+ *  matches her scene 70 % of the time (always when leaving), never the line just said by anyone or by her last time.
+ *  `quiet` cleaners (a worker's bubble is next to her) keep their schedule but do not start talking.
+ *  rolls/talks count the rolls that could have started a line (nobody talking, not quiet) and the lines started. */
 export class Chatter {
-  constructor({ rng: rnd = Math.random } = {}) { this.rng = rnd; this.next = new Map(); this.chance = new Map(); this.scene = new Map(); this.last = new Map(); this.recent = []; this.talk = null; }
+  constructor({ rng: rnd = Math.random } = {}) {
+    this.rng = rnd; this.next = new Map(); this.chance = new Map(); this.scene = new Map(); this.last = new Map(); this.recent = []; this.talk = null;
+    this.rolls = 0; this.talks = 0;
+  }
   between(a, b) { return a + this.rng() * (b - a); }
-  /** who: [{ id, scene }] on the floor now. Returns { id, text, since, until } of the one talking, or null. */
+  /** who: [{ id, scene, quiet? }] on the floor now. Returns { id, text, pose, since, until } of the one talking, or null. */
   step(now, who) {
     if (this.talk && (now >= this.talk.until || !who.some(w => w.id === this.talk.id))) this.talk = null;
     for (const w of who) {
@@ -159,24 +169,35 @@ export class Chatter {
       this.scene.set(w.id, w.scene);
       if (now < this.next.get(w.id)) continue;
       this.next.set(w.id, now + this.between(8000, 12000));
-      if (this.talk || this.rng() >= this.chance.get(w.id)) continue;
-      this.talk = { id: w.id, text: this.pick(w.scene, w.id), since: now, until: now + TALK_MS };
+      if (this.talk || w.quiet) continue;
+      this.rolls++;
+      if (this.rng() >= this.chance.get(w.id)) continue;
+      const line = this.pick(w.scene, w.id);
+      this.talks++;
+      this.talk = { id: w.id, text: lineText(line), pose: linePose(line), since: now, until: now + TALK_MS };
     }
-    for (const id of [...this.next.keys()]) if (!who.some(w => w.id === id)) { this.next.delete(id); this.chance.delete(id); this.scene.delete(id); }
+    if (this.next.size > who.length) for (const id of this.next.keys()) if (!who.some(w => w.id === id)) { this.next.delete(id); this.chance.delete(id); this.scene.delete(id); }
     return this.talk;
   }
   pick(scene, id) {
     const own = LINES[scene];
     const pool = own && scene !== 'common' && (scene === 'leaving' || this.rng() < 0.7) ? own : LINES.common;
-    let ok = pool.filter(l => l !== this.recent[0] && l !== this.last.get(id) && !this.recent.includes(l));
-    if (!ok.length) ok = pool.filter(l => l !== this.recent[0]);
+    let ok = pool.filter(l => lineText(l) !== this.recent[0] && lineText(l) !== this.last.get(id) && !this.recent.includes(lineText(l)));
+    if (!ok.length) ok = pool.filter(l => lineText(l) !== this.recent[0]);
     if (!ok.length) ok = pool;
-    const text = ok[Math.floor(this.rng() * ok.length) % ok.length];
+    const line = ok[Math.floor(this.rng() * ok.length) % ok.length], text = lineText(line);
     this.recent.unshift(text); if (this.recent.length > 3) this.recent.length = 3;
     this.last.set(id, text);
-    return text;
+    return line;
   }
   reset() { this.next.clear(); this.chance.clear(); this.scene.clear(); this.talk = null; }
+}
+
+/** Baskets a visit empties: [{ basket, at }] (halfway through each trash scene). Pure. */
+export function emptiedBy(plan) {
+  const out = [];
+  for (const c of plan.cleaners) for (const l of c.legs) if (l.kind === 'scene' && l.spot.scene === 'trash') out.push({ basket: l.spot.basket, at: l.t0 + (l.t1 - l.t0) / 2 });
+  return out;
 }
 
 // ---------- DOM + fx ----------
@@ -184,37 +205,59 @@ const POSE = { broom: ['sweep', '', 170, 4], duster: ['dust', 'standback', 260, 
 const inCeo = (x, y) => { const c = ROOMS.ceo; return x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h; };
 
 export class Cleaners {
-  /** host: the #sprites layer (z-order with the office people by feet y). reduced(): prefers-reduced-motion. */
-  constructor({ host, reduced = () => false, rng: rnd = Math.random }) {
-    this.host = host; this.reduced = reduced; this.chat = new Chatter({ rng: rnd });
-    this.els = new Map(); this.key = null; this.planKey = ''; this.plan = null; this.empty = new Map(); this.states = [];
-    this.lift = false; this.fxDirty = false; this.emptySig = '';
+  /** host: the #sprites layer (z-order with the office people by feet y). reduced(): prefers-reduced-motion.
+   *  busyNear(x, y): is a worker's speech bubble showing near this world point? (her bubble then waits) */
+  constructor({ host, reduced = () => false, busyNear = () => false, rng: rnd = Math.random }) {
+    this.host = host; this.reduced = reduced; this.busyNear = busyNear; this.chat = new Chatter({ rng: rnd });
+    this.els = new Map(); this.key = null; this.entry = undefined; this.planKey = ''; this.plan = null; this.plans = new Map();
+    this.trash = [];                 // [{ basket, at }] of this floor's visits (current + past), rebuilt when the entry changes
+    this.emptied = [];               // basket indices empty right now on this floor (reused array)
+    this.emptyMask = 0; this.states = []; this.who = []; this.lift = false; this.fxDirty = false;
   }
-  clear() { for (const el of this.els.values()) el.remove(); this.els.clear(); this.chat.reset(); this.states = []; }
+  clear() { for (const el of this.els.values()) el.remove(); this.els.clear(); this.chat.reset(); this.states.length = 0; }
+  planOf(v) {
+    // marks are append-only (reducer), so their count and the last until identify the plan without serialising them
+    const m = v.marks || [], k = `${v.since}|${v.seed}|${v.n}|${m.length}|${m.length ? m[m.length - 1][1] : v.until}`;
+    let p = this.plans.get(k);
+    if (!p) { p = planCleaning(v); this.plans.set(k, p); }
+    return [k, p];
+  }
   /** entry: the reducer's s.cleaning row for the shown floor (or null); key: that floor; S: world scale; now: Date.now().
-   *  Returns true while cleaners are on screen and moving (the frame loop keeps running). */
+   *  Returns true only while someone walks or sweeps (smooth motion); other scenes step their frames on the
+   *  frame loop's 120 ms timer. */
   update(entry, key, S, now) {
     const still = this.reduced();
-    if (key !== this.key) { this.clear(); this.key = key; this.fxDirty = true; }
-    const pk = entry ? `${key}|${entry.since}|${entry.seed}|${entry.n}|${JSON.stringify(entry.marks || [])}` : '';
-    if (pk !== this.planKey) { this.planKey = pk; this.plan = entry ? planCleaning(entry) : null; }
-    const states = this.plan ? this.plan.cleaners.map(c => ({ c, st: cleanerAt(c, now, { still }) })) : [];
-    this.states = states;
-    // baskets emptied halfway through a trash scene stay empty for a while (also after the visit ends)
-    if (this.plan) for (const c of this.plan.cleaners) for (const l of c.legs) {
-      if (l.kind === 'scene' && l.spot.scene === 'trash' && now >= l.t0 + (l.t1 - l.t0) / 2) {
-        const k = `${key}|${l.spot.basket}`;
-        if (!this.empty.has(k)) this.empty.set(k, l.t0 + EMPTY_MS);
+    if (key !== this.key) { this.clear(); this.key = key; this.entry = undefined; this.fxDirty = true; }
+    if (entry !== this.entry) {                                    // new reducer state: re-key the plans (not every frame)
+      this.entry = entry;
+      const keep = new Map();
+      this.trash = [];
+      for (const v of entry ? [...(entry.past || []), entry] : []) {
+        const [k, p] = this.planOf(v);
+        keep.set(k, p);
+        for (const e of emptiedBy(p)) this.trash.push(e);
+        if (v === entry) { this.planKey = k; this.plan = p; }
       }
+      if (!entry) { this.planKey = ''; this.plan = null; }
+      this.plans = keep;
     }
-    for (const [k, until] of this.empty) if (now > until) this.empty.delete(k);
-    const sig = [...this.empty.keys()].filter(k => k.startsWith(`${key}|`)).join(',');
-    if (sig !== this.emptySig) { this.emptySig = sig; this.fxDirty = true; }
+    // baskets emptied halfway through a trash scene stay empty EMPTY_MS (derived from the plans, so also on floors nobody watched)
+    let mask = 0;
+    this.emptied.length = 0;
+    for (const e of this.trash) if (now >= e.at && now < e.at + EMPTY_MS && !(mask & (1 << e.basket))) { mask |= 1 << e.basket; this.emptied.push(e.basket); }
+    if (mask !== this.emptyMask) { this.emptyMask = mask; this.fxDirty = true; }
 
-    const who = states.filter(x => x.st).map(x => ({ id: x.c.i, scene: x.st.scene }));
+    const states = this.states, who = this.who;
+    states.length = 0; who.length = 0;
+    if (this.plan) for (const c of this.plan.cleaners) {
+      const st = cleanerAt(c, now, { still });
+      states.push({ c, st });
+      if (st) who.push({ id: c.i, scene: st.scene, quiet: this.busyNear(st.x, st.y) });
+    }
     const talk = this.chat.step(now, who);
     let lift = false, moving = false;
-    for (const { c, st } of states) {
+    for (let n = 0; n < states.length; n++) {
+      const { c, st } = states[n];
       let el = this.els.get(c.i);
       if (!st) { if (el) { el.remove(); this.els.delete(c.i); } continue; }
       if (!el) {
@@ -225,34 +268,38 @@ export class Cleaners {
         this.host.append(el); this.els.set(c.i, el);
       }
       if ((st.enter && st.mt < 1500) || (st.exit && st.dur - st.mt < 1500)) lift = true;
-      if (!still) moving = true;
-      const text = talk?.id === c.i ? talk.text : '';
+      if (!still && (st.walking || st.scene === 'broom')) moving = true;
+      const mine = talk && talk.id === c.i && !who.find(w => w.id === c.i).quiet;    // a worker started talking next to her: hold it
+      const text = mine ? talk.text : '';
       if (el._bubble.textContent !== text) el._bubble.textContent = text;
       // sprite frame
-      let spec;
-      if (st.walking || st.scene === 'leaving' || !st.scene) spec = { pose: still ? 'stand' : 'walk', frame: still ? 0 : Math.floor(now / 150) % 4, prop: st.carry };
+      let pose, seat = '', frame = 0, prop = null;
+      if (st.walking || st.scene === 'leaving' || !st.scene) { pose = still ? 'stand' : 'walk'; frame = still ? 0 : Math.floor(now / 150) % 4; prop = st.carry; }
       else {
-        const [pose, seat, ms, nf] = POSE[st.scene];
-        spec = { pose, seat, frame: still ? 0 : Math.floor(now / ms) % nf };
-        if (text === '아이고 허리야' && !seat) spec = { pose: 'talk', frame: 0 };
+        const P = POSE[st.scene];
+        pose = P[0]; seat = P[1]; frame = still ? 0 : Math.floor(now / P[2]) % P[3];
+        if (mine && talk.pose && !seat) { pose = talk.pose; frame = 0; }
       }
-      paint(el._cv, { look: c.look, model: null, anim: still ? 0 : 1, ...spec });
-      const cls = ['cleaner', st.left && !spec.seat && 'face-left', st.x < 34 && 'edge-l', st.x > W - 34 && 'edge-r', spec.seat && 'back'].filter(Boolean).join(' ');
+      paint(el._cv, { look: c.look, model: null, anim: still ? 0 : 1, pose, seat, frame, prop });
+      let cls = 'cleaner';
+      if (st.left && !seat) cls += ' face-left';
+      if (st.x < 34) cls += ' edge-l'; else if (st.x > W - 34) cls += ' edge-r';
+      if (seat) cls += ' back';
       if (el._cls !== cls) { el._cls = cls; el.className = cls; }
       const tf = `translate3d(${Math.round((st.x - 12) * S)}px, ${Math.round((st.y - 32) * S)}px, 0)`;
       if (el._tf !== tf) { el._tf = tf; el.style.transform = tf; }
       const z = String(Math.round(st.y));
       if (el._z !== z) { el._z = z; el.style.zIndex = z; }
     }
-    for (const [i, el] of this.els) if (!states.some(x => x.c.i === i && x.st)) { el.remove(); this.els.delete(i); }
+    if (this.els.size > who.length) for (const [i, el] of this.els) if (!who.some(w => w.id === i)) { el.remove(); this.els.delete(i); }
     this.lift = lift;
     return moving;
   }
-  /** Is anyone cleaning this floor right now (for the tower marker)? */
+  /** Is anyone cleaning this floor right now (for the tower marker)? (the entry itself stays 10 min longer for the baskets) */
   static active(entry, now) { return !!entry && now < entry.until; }
   /** Particles + emptied baskets on the fx canvas (world coords), after world.js drawFx cleared it. */
   drawFx(canvas, now, dark) {
-    for (const k of this.empty.keys()) if (k.startsWith(`${this.key}|`)) { const b = BASKETS[Number(k.slice(k.lastIndexOf('|') + 1))]; if (b) paintBasket(canvas, b, dark); }
+    for (const i of this.emptied) { const b = BASKETS[i]; if (b) paintBasket(canvas, b, dark); }
     if (this.reduced()) return;
     const c = canvas.getContext('2d');
     for (const { st } of this.states) {

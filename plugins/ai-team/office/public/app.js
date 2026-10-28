@@ -641,7 +641,15 @@ const FX = new URLSearchParams(location.search).get('fx') || '';
 const ambient = new Ambient({ force: FX });   // ?fx=star,couple forces them (testing); ?fx=clean: cleaners in the simulator
 
 // ---------------- 청소 이모 after /clear (cleaners.js; reducer s.cleaning[proj]) ----------------
-const cleaners = new Cleaners({ host: spritesEl, reduced: () => reducedMotion.matches });
+/** A worker's bubble is showing near this world point: the cleaner holds her line so she never covers theirs. */
+function workerBubbleNear(x, y) {
+  for (const sp of sprites.values()) {
+    if (sp.gone || sp.fading || sp.inCeo || !sp.bubble.textContent) continue;
+    if (Math.abs(sp.wx - x) < 64 && Math.abs(sp.wy - y) < 28) return true;
+  }
+  return false;
+}
+const cleaners = new Cleaners({ host: spritesEl, reduced: () => reducedMotion.matches, busyNear: workerBubbleNear });
 /** The cleaning row for the floor a project sits on (several projects may share a floor: the latest one). */
 function cleaningOf(proj) {
   let best = null;

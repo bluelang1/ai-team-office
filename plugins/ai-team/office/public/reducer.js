@@ -28,13 +28,16 @@
 //   subagent quiet > HOME_MS (HOME_TOOL_MS in a tool), no SubagentStop
 //                                                  -> goes home: leaving via elevator, then removed
 //   leaving and now-leaveAt > LEAVE_MS             -> character removed, desk freed
-//   now > cleaning.until + CLEAN_GRACE_MS          -> s.cleaning[proj] removed
+//   now > cleaning.until + CLEAN_KEEP_MS           -> s.cleaning[proj] removed (kept 10 min after the visit so the
+//                                                     baskets it emptied stay empty, also on floors nobody watched)
 //
-// /clear (SessionEnd reason=clear, SessionStart source=clear) -> s.cleaning[proj] = {since, until, n, seed, marks, lastAt}:
+// /clear (SessionEnd reason=clear, SessionStart source=clear) -> s.cleaning[proj] = {since, until, n, seed, marks, lastAt, past}:
 //   the 청소 signal cleaners.js plays on that floor. One /clear sends both events (old + new session) within ~1s:
-//   anything within CLEAN_DEDUPE_MS of the last trigger is the same /clear. A later /clear while cleaning only extends
-//   `until` (n stays, max 3) and appends a mark [at, until]. Lines older than the stream (s.now - CLEAN_MAX_MS) never
-//   start one, and tick(now) drops finished ones, so replaying old logs spawns nobody.
+//   anything within CLEAN_DEDUPE_MS of the last trigger is the same /clear. A later /clear until `until` +
+//   CLEAN_GRACE_MS (cleaners may still be walking to the lift) only extends `until` (n stays, max 3) and appends a mark
+//   [at, until]; marks are never removed or rewritten, so after CLEAN_MARKS marks further /clears add nothing. A /clear
+//   after that starts a new visit; the previous visits stay in `past` while their baskets are still empty. Lines older
+//   than the stream (s.now - CLEAN_MAX_MS) never start one, and tick(now) drops old ones, so replays spawn nobody.
 //
 // Out of order: lines are applied in arrival order; an event older than the character's last ts
 // (late by any amount, typically <2s since hook ts are whole seconds) updates counters/delegations
@@ -43,7 +46,8 @@
 import { jobOf, hash32 } from './roles.js';
 export const T = { THINK_MS: 3000, STUCK_MS: 60000, DOZE_MS: 180000, STALE_MS: 300000, LEAVE_MS: 5000, FAIL_MS: 3000,
   HOME_MS: 300000, HOME_TOOL_MS: 600000, PENDING_MS: 600000,
-  CLEAN_MIN_MS: 30000, CLEAN_SPAN_MS: 15000, CLEAN_MAX_MS: 45000, CLEAN_DEDUPE_MS: 10000, CLEAN_GRACE_MS: 15000, CLEAN_MARKS: 8 };
+  CLEAN_MIN_MS: 30000, CLEAN_SPAN_MS: 15000, CLEAN_MAX_MS: 45000, CLEAN_DEDUPE_MS: 10000, CLEAN_GRACE_MS: 15000, CLEAN_MARKS: 8,
+  CLEAN_KEEP_MS: 615000, CLEAN_PAST: 3 };
 export const DESKS = 6;
 export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 
@@ -165,12 +169,16 @@ function cleanAt(s, proj, ms) {
   if (ms < s.now - T.CLEAN_MAX_MS) return;                                  // an old line: never a new scene
   const c = s.cleaning[proj], h = hash32(`${proj}|${ms}`), dur = T.CLEAN_MIN_MS + (h >>> 8) % (T.CLEAN_SPAN_MS + 1);
   if (c && Math.abs(ms - c.lastAt) < T.CLEAN_DEDUPE_MS) return;            // the other half of the same /clear
-  if (c && ms <= c.until) {                                                 // already cleaning: more time, same people
-    c.until = Math.max(c.until, ms + dur); c.lastAt = ms;
-    c.marks.push([ms, c.until]); if (c.marks.length > T.CLEAN_MARKS) c.marks.splice(1, 1);
+  if (c && ms <= c.until + T.CLEAN_GRACE_MS) {                              // still cleaning (or heading out): more time, same people
+    c.lastAt = ms;
+    if (c.marks.length >= T.CLEAN_MARKS) return;                            // capped: the past of the plan is never rewritten
+    c.until = Math.max(c.until, ms + dur);
+    c.marks.push([ms, c.until]);
     return;
   }
-  s.cleaning[proj] = { proj, since: ms, until: ms + dur, n: 1 + (h % 3), seed: h, marks: [[ms, ms + dur]], lastAt: ms };
+  const past = c ? [...(c.past || []), { since: c.since, until: c.until, n: c.n, seed: c.seed, marks: c.marks }]
+    .filter(v => v.until + T.CLEAN_KEEP_MS >= ms).slice(-T.CLEAN_PAST) : [];
+  s.cleaning[proj] = { proj, since: ms, until: ms + dur, n: 1 + (h % 3), seed: h, marks: [[ms, ms + dur]], lastAt: ms, past };
 }
 /** Pure: start (or extend) cleaning on a project's floor at ms — the simulator's ?fx=clean uses it. */
 export function clean(state, proj, ms) {
@@ -372,7 +380,10 @@ export function tick(state, now) {
   const s = structuredClone(state);
   s.now = now;
   expire(s, now);
-  for (const [p, c] of Object.entries(s.cleaning || {})) if (now > c.until + T.CLEAN_GRACE_MS) delete s.cleaning[p];
+  for (const [p, c] of Object.entries(s.cleaning || {})) {
+    if (now > c.until + T.CLEAN_KEEP_MS) delete s.cleaning[p];
+    else if (c.past?.length) c.past = c.past.filter(v => now <= v.until + T.CLEAN_KEEP_MS);
+  }
   for (const f of Object.values(s.floors)) for (const r of Object.values(f.rooms)) {
     for (const c of Object.values(r.chars)) {
       const home = c.phase === 'tool' ? T.HOME_TOOL_MS : T.HOME_MS;

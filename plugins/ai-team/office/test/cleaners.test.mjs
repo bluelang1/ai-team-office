@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { initState, reduce, reduceAll, tick, clean, isClear, norm, T } from '../public/reducer.js';
-import { SPOTS, SCENES, LINES, planCleaning, cleanerAt, Chatter, pathOf, MIN_SPOTS, MAX_SPOTS, TALK_MS } from '../public/cleaners.js';
+import { SPOTS, SCENES, LINES, lineText, planCleaning, cleanerAt, Chatter, Cleaners, emptiedBy, pathOf, MIN_SPOTS, MAX_SPOTS, TALK_MS, EMPTY_MS } from '../public/cleaners.js';
 import { ROOMS, BASKETS, ELEVATOR_SPOT, AISLE_TOP, AISLE_BOT } from '../public/world.js';
 import { drawChar } from '../public/sprites.js';
 
@@ -66,12 +66,42 @@ test('reducer: /clear again while cleaning extends the time, never the people; l
   assert.equal(ext.since, first.since);
   assert.ok(ext.until > first.until && ext.until >= T0 + 20000 + 30000, 'more time');
   assert.equal(ext.marks.length, 2); assert.deepEqual(ext.marks[1], [T0 + 20000, ext.until]);
-  for (let i = 1; i <= 12; i++) s = reduce(s, ev({ ev: 'SessionStart', source: 'clear', sid: `X${i}` }, 20000 + i * 11000));
-  assert.ok(s.cleaning['shop-backend-app'].marks.length <= T.CLEAN_MARKS, 'marks bounded');
-  assert.equal(s.cleaning['shop-backend-app'].marks[0][0], T0, 'the first mark stays');
-  // finished: tick drops it; a new /clear after that is a fresh visit
-  const done = tick(s, s.cleaning['shop-backend-app'].until + T.CLEAN_GRACE_MS + 1);
-  assert.equal(done.cleaning['shop-backend-app'], undefined);
+  const seen = [];
+  for (let i = 1; i <= 6; i++) {
+    s = reduce(s, ev({ ev: 'SessionStart', source: 'clear', sid: `X${i}` }, 20000 + i * 11000));
+    const m = s.cleaning['shop-backend-app'].marks;
+    assert.deepEqual(m.slice(0, seen.length), seen, 'marks are append-only: the plan\'s past is never rewritten');
+    seen.splice(0, seen.length, ...structuredClone(m));
+  }
+  assert.equal(s.cleaning['shop-backend-app'].marks.length, T.CLEAN_MARKS);
+  const before = structuredClone(s.cleaning['shop-backend-app']);
+  s = reduce(s, ev({ ev: 'SessionStart', source: 'clear', sid: 'X7' }, before.until - T0 - 1000));
+  const capped = s.cleaning['shop-backend-app'];
+  assert.deepEqual(capped.marks, before.marks, 'capped: no more marks');
+  assert.equal(capped.until, capped.marks.at(-1)[1], 'past the cap a /clear adds no time either');
+  assert.equal(capped.since, T0, 'still the same visit');
+  // kept 10 min after the visit (for the emptied baskets), then dropped
+  assert.ok(tick(s, capped.until + T.CLEAN_GRACE_MS + 1).cleaning['shop-backend-app'], 'kept while baskets can still be empty');
+  assert.equal(tick(s, capped.until + T.CLEAN_KEEP_MS + 1).cleaning['shop-backend-app'], undefined);
+});
+
+test('reducer: a /clear after `until` but within the grace extends (people heading to the lift stay); later it is a new visit', () => {
+  let s = reduce(initState(), ev({ ev: 'SessionStart', source: 'clear' }, 0));
+  const first = structuredClone(s.cleaning['shop-backend-app']);
+  const late = first.until - T0 + T.CLEAN_GRACE_MS - 1000;
+  s = reduce(s, ev({ ev: 'SessionStart', source: 'clear', sid: 'S9' }, late));
+  const c = s.cleaning['shop-backend-app'];
+  assert.equal(c.seed, first.seed, 'not reseeded'); assert.equal(c.since, first.since); assert.equal(c.n, first.n);
+  assert.deepEqual(c.marks[0], first.marks[0]); assert.equal(c.marks.length, 2);
+  // the cleaners of the first plan keep their past: everyone visible just before the /clear is still there right after
+  const a = planCleaning(first), b = planCleaning(c);
+  for (const [i, ca] of a.cleaners.entries()) for (const t of [T0 + late - 2000, T0 + late - 1]) {
+    assert.deepEqual(cleanerAt(b.cleaners[i], t), cleanerAt(ca, t), `cleaner ${i} unchanged before the extension`);
+  }
+  // well past the grace: a fresh visit (new seed), the old one kept in `past` for its baskets
+  const s2 = reduce(s, ev({ ev: 'SessionStart', source: 'clear', sid: 'S10' }, c.until - T0 + T.CLEAN_GRACE_MS + 60000));
+  const fresh = s2.cleaning['shop-backend-app'];
+  assert.notEqual(fresh.seed, c.seed); assert.equal(fresh.past.length, 1); assert.equal(fresh.past[0].seed, c.seed);
 });
 
 test('reducer: replaying old logs spawns nobody (old lines and finished visits)', () => {
@@ -106,7 +136,7 @@ test('plan: 1–3 cleaners from the lift, 2–3 distinct spots each, no scene tw
       assert.equal(last.exit, true); assert.deepEqual(last.pts.at(-1), { x: ELEVATOR_SPOT.x, y: ELEVATOR_SPOT.y }, 'leaves by the lift');
       for (let i = 1; i < c.legs.length; i++) assert.equal(c.legs[i].t0, c.legs[i - 1].t1, 'no gaps inside one visit');
     }
-    assert.ok(p.until <= e.until + T.CLEAN_GRACE_MS, 'everyone is out before the reducer drops the signal');
+    assert.ok(p.until <= e.until + T.CLEAN_GRACE_MS, 'everyone is out within the grace (a /clear until then still extends)');
     const looks = new Set(p.cleaners.map(c => c.look)); assert.equal(looks.size, p.cleaners.length, 'different outfits');
   }
 });
@@ -195,17 +225,23 @@ test('spots: every scene has places, none in the 대표실, each basket has its 
 
 function seq(seed) { let s = seed >>> 0; return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296); }
 test('chatter: one at a time, ~3 s, a roll every 8–12 s at 30–40 %, scene lines first, no immediate repeats', () => {
-  const all = new Set(Object.values(LINES).flat());
+  const all = new Set(Object.values(LINES).flat().map(lineText));
+  const has = (pool, t) => pool.some(l => lineText(l) === t);
+  let rollsAll = 0, talksAll = 0;
   for (let seed = 1; seed < 30; seed++) {
     const ch = new Chatter({ rng: seq(seed) });
     const said = [], rolls = new Map();
     const origPick = ch.pick.bind(ch);
-    ch.pick = (scene, id) => { const t = origPick(scene, id); said.push({ id, scene, t }); return t; };
-    let prevNext = new Map();
+    ch.pick = (scene, id) => { const l = origPick(scene, id); said.push({ id, scene, t: lineText(l) }); return l; };
+    let prevNext = new Map(), prevTalk = null;
     for (let now = 0; now < 600000; now += 250) {
       const scenes = ['broom', 'window', now > 500000 ? 'leaving' : 'trash'];
       const talk = ch.step(now, [0, 1, 2].map(i => ({ id: i, scene: scenes[i] })));
       if (talk) { assert.ok(now >= talk.since && now < talk.until); assert.equal(talk.until - talk.since, TALK_MS); }
+      if (talk && talk !== prevTalk) {
+        if (prevTalk) assert.ok(talk.since >= prevTalk.until, `no overlap: ${talk.since} < ${prevTalk.until}`);
+        prevTalk = talk;
+      }
       for (const [id, nx] of ch.next) {
         const p = prevNext.get(id);
         if (p != null && nx !== p && now < 500000) { const gap = nx - p; assert.ok(gap >= 8000 - 250 && gap <= 12000 + 250, `gap ${gap}`); rolls.set(id, (rolls.get(id) || 0) + 1); }
@@ -218,12 +254,22 @@ test('chatter: one at a time, ~3 s, a roll every 8–12 s at 30–40 %, scene li
     for (let i = 1; i < said.length; i++) assert.notEqual(said[i].t, said[i - 1].t, 'no immediate repeat');
     for (const s of said) {
       assert.ok(all.has(s.t), 'a fixed line');
-      assert.ok(LINES[s.scene]?.includes(s.t) || LINES.common.includes(s.t), `${s.t} fits ${s.scene} or common`);
-      if (s.scene === 'leaving') assert.ok(LINES.leaving.includes(s.t));
+      assert.ok(has(LINES[s.scene] || [], s.t) || has(LINES.common, s.t), `${s.t} fits ${s.scene} or common`);
+      if (s.scene === 'leaving') assert.ok(has(LINES.leaving, s.t));
     }
-    const ratio = talks / [...rolls.values()].reduce((a, b) => a + b, 0);
-    assert.ok(ratio > 0.12 && ratio < 0.5, `talk ratio ${ratio}`);
+    assert.equal(ch.talks, talks);
+    const ratio = ch.talks / ch.rolls;
+    assert.ok(ratio >= 0.2 && ratio <= 0.5, `per-seed talk ratio ${ratio} (${ch.talks}/${ch.rolls})`);
+    rollsAll += ch.rolls; talksAll += ch.talks;
   }
+  // a roll that could start a line (nobody talking) succeeds 30–40 % of the time
+  const ratio = talksAll / rollsAll;
+  assert.ok(ratio >= 0.3 && ratio <= 0.4, `talk ratio ${ratio} over ${rollsAll} rolls`);
+  // a quiet cleaner (worker bubble next to her) never starts a line
+  const q = new Chatter({ rng: () => 0 });
+  for (let now = 0; now < 60000; now += 100) assert.equal(q.step(now, [{ id: 'a', scene: 'broom', quiet: true }]), null);
+  // the acted line carries its pose (no string matching)
+  assert.deepEqual(LINES.common.filter(l => typeof l !== 'string'), [{ text: '아이고 허리야', pose: 'talk' }]);
   // never two at once
   const ch = new Chatter({ rng: () => 0 });     // every roll succeeds
   let talking = null;
@@ -261,4 +307,77 @@ test('DOM safety and wiring: bubble text via textContent, cleaners not clickable
   assert.match(app, /sim\.cleanings\(FX\.includes\('clean'\)/);
   assert.equal(app.split('sim.cleanings').length, 2, 'scheduled in one place (inside the SIM branch)');
   assert.ok(app.indexOf('sim.cleanings') > app.indexOf('if (SIM) {', app.indexOf("es.addEventListener('ready'")));
+});
+
+// ---------- the DOM class, driven with a tiny fake document (like the sprites test fakes the canvas) ----------
+function fakeDom() {
+  const ctx = { set fillStyle(v) { this._f = v; }, get fillStyle() { return this._f; }, fillRect() {}, clearRect() {}, drawImage() {},
+    getImageData: () => ({ data: new Uint8ClampedArray(24 * 32 * 4) }) };
+  const mk = tag => {
+    const el = { tag, className: '', style: {}, attrs: {}, children: [], parent: null, textContent: '', width: 0, height: 0,
+      setAttribute(k, v) { this.attrs[k] = v; }, getContext: () => ctx,
+      append(c) { c.parent = this; this.children.push(c); },
+      remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } },
+      querySelector(sel) { return sel === 'canvas' ? this._canvas : sel === '.bubble' ? this._bubble : null; } };
+    Object.defineProperty(el, 'innerHTML', { set(v) { if (/bubble/.test(v)) { this._bubble = mk('div'); this._canvas = mk('canvas'); } } });
+    return el;
+  };
+  globalThis.document = { createElement: mk };
+  return mk('div');
+}
+test('Cleaners (DOM): elements follow the plan, leave, switch floors; lift and moving flags; baskets stay empty 10 min', () => {
+  const host = fakeDom();
+  try {
+    const e = entry(2), plan = planCleaning(e);         // 3 cleaners; sweeping, a basket and still scenes
+    let near = false;
+    const cl = new Cleaners({ host, rng: seq(7), busyNear: () => near });
+    assert.equal(cl.update(e, 'A', 2, T0), false, 'before anyone is out'); assert.equal(host.children.length, 0); assert.equal(cl.lift, false);
+    let sawLift = false, sawMove = false, sawStill = false, sawTalk = false;
+    for (let t = T0; t <= plan.until + 2000; t += 250) {
+      const moving = cl.update(e, 'A', 2, t);
+      const sts = plan.cleaners.map(c => cleanerAt(c, t)).filter(Boolean);
+      assert.equal(host.children.length, sts.length, `one element per cleaner on the floor at +${t - T0}`);
+      assert.equal(moving, sts.some(st => st.walking || st.scene === 'broom'), 'moving only while walking or sweeping');
+      const lift = sts.some(st => (st.enter && st.mt < 1500) || (st.exit && st.dur - st.mt < 1500));
+      assert.equal(cl.lift, lift);
+      sawLift ||= lift; sawMove ||= moving; sawStill ||= sts.length > 0 && !moving;
+      const talking = host.children.filter(el => el._bubble.textContent);
+      assert.ok(talking.length <= 1, 'one bubble at a time');
+      sawTalk ||= talking.length === 1;
+      for (const el of host.children) assert.match(el.className, /^cleaner( face-left)?( edge-[lr])?( back)?$/);
+    }
+    assert.ok(sawLift && sawMove && sawStill && sawTalk);
+    assert.equal(host.children.length, 0, 'everyone left by the lift');
+    assert.equal(cl.update(e, 'A', 2, plan.until + 5000), false);
+    // a worker talking next to her: her bubble is held
+    const mid = plan.cleaners[0].legs[1].t0 + 100;
+    near = true;
+    for (let t = mid; t < mid + 60000; t += 250) { cl.update(e, 'A', 2, t); assert.equal(host.children.filter(el => el._bubble.textContent).length, 0); }
+    near = false;
+    // floor switch mid-visit: elements go, come back on return
+    cl.update(e, 'A', 2, mid);
+    const here = host.children.length;
+    assert.ok(here > 0);
+    cl.update(null, 'B', 2, mid);
+    assert.equal(host.children.length, 0, 'another floor shows nobody'); assert.equal(cl.lift, false);
+    cl.update(e, 'A', 2, mid);
+    assert.equal(host.children.length, here, 'back on the floor: the cleaners where they are now');
+    // baskets: derived from the plan, so they are empty for EMPTY_MS even if nobody watched this floor
+    const trash = emptiedBy(plan);
+    assert.ok(trash.length > 0, 'this seed empties a basket');
+    {
+      const fresh = new Cleaners({ host: fakeDom(), rng: seq(1) }), { basket, at } = trash[0];
+      fresh.update(e, 'C', 2, at + 1000);
+      assert.ok(fresh.emptied.includes(basket), 'empty right after the trash scene');
+      const late = new Cleaners({ host: fakeDom(), rng: seq(1) });
+      late.update(e, 'C', 2, at + EMPTY_MS - 1000);
+      assert.ok(late.emptied.includes(basket), 'still empty 10 min later on a floor first viewed now');
+      late.update({ ...e }, 'C', 2, at + EMPTY_MS + 1);
+      assert.equal(late.emptied.includes(basket), false, 'full again after EMPTY_MS (each basket is emptied once per visit)');
+      // a later visit on the same floor keeps the earlier visit's baskets empty (entry.past)
+      const next = { ...entry(42), since: at + 120000, until: at + 160000, marks: [[at + 120000, at + 160000]], past: [e] };
+      late.update(next, 'C', 2, at + 130000);
+      assert.ok(late.emptied.includes(basket), 'past visits count');
+    }
+  } finally { delete globalThis.document; }
 });
