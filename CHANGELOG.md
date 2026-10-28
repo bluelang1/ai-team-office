@@ -79,3 +79,10 @@
 - That card uses the long approval wait (`OFFICE_RELAY_WAIT_MS`, 540 s): the terminal question UI is already showing, so holding does not block it
 - One card per character: the expired question card is replaced by this one
 
+## 0.2.12 — 2026-10-28
+- 청소 이모: after a `/clear`, 1–3 cleaners (headscarf, apron, rubber gloves; drawn in code) step out of the lift on that project's floor, each sweeps, dusts, empties a wastebasket, tidies the 탕비실 or wipes the glass at 2–3 spots, and leaves by the lift (~30–45 s). Another `/clear` meanwhile adds time, not people. Fixed speech-bubble lines, one cleaner at a time. Not agents: no tag, no card, not counted
+- Wastebaskets in every room (the cleaners empty them; they stay empty for 10 min)
+- Building: a broom on a floor's row while it is being cleaned and you are looking at another floor; click it to watch the rest
+- Hook: `office-events.sh` records `source` (SessionStart) and `reason` (SessionEnd). Running sessions keep the old hook until restarted, so cleaners show up for sessions started after the update
+- Simulator: `?fx=clean` cleans the shown floor (again every 50 s); plain `?sim=1` cleans a random floor every 2–4 min
+- Reduced motion: no dust or sparkles, no walk cycle (cleaners appear at each spot)

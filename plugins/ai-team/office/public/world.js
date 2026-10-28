@@ -46,6 +46,11 @@ export const SEATS = {
 export const MAIN_SEAT = S(226, 176, 'desk');
 export const ELEVATOR_SPOT = { x: 24, y: 156 };
 export const DROP_SPOT = { x: 240, y: 200 };            // in front of the 실장 desk (대표 drops the 지시서)
+// Wastebaskets (6×7, x/y = top-left), one per room where there is open floor beside it. cleaners.js empties them.
+export const BASKETS = [
+  { room: 'library', x: 14, y: 76 }, { room: 'pantry', x: 184, y: 104 }, { room: 'review', x: 290, y: 104 }, { room: 'external', x: 310, y: 92 },
+  { room: 'floor', x: 20, y: 196 }, { room: 'floor', x: 191, y: 210 }, { room: 'meeting', x: 186, y: 268 }, { room: 'bench', x: 204, y: 292 },
+];
 
 /** The aisle point a spot is reached from, plus the in-room waypoints after it. */
 export function chainOf(room, spot) {
@@ -210,6 +215,13 @@ function bookshelf(x, y, w, h, seed) {  // y = top. Wood frame, shelves every 7p
 }
 function ladder(x, y, h) { R(x, y, 1, h, P.oakDark); R(x + 6, y, 1, h, P.oakDark); for (let yy = y + 3; yy < y + h; yy += 4) R(x, yy, 7, 1, P.oak); }
 function lamp(x, y) { R(x, y, 1, 4, P.metalDk); R(x - 3, y - 2, 7, 2, '#2f7d4f'); R(x - 2, y - 3, 5, 1, '#3f9a63'); R(x - 2, y + 4, 5, 1, P.metalDk); }
+/** Wastebasket seen from the front and a little above: rim, opening (crumpled paper when full) and ribbed body. */
+function wastebasket(x, y, full) {
+  R(x, y, 6, 1, P.metalDk); R(x, y + 1, 1, 1, P.metalDk); R(x + 5, y + 1, 1, 1, P.metalDk);
+  if (full) { R(x + 1, y + 1, 4, 1, P.paper); R(x + 2, y + 1, 1, 1, '#f2c14e'); R(x + 4, y + 1, 1, 1, '#86d3f2'); R(x + 2, y, 2, 1, P.white); }
+  else R(x + 1, y + 1, 4, 1, '#3a3f48');
+  R(x, y + 2, 6, 5, P.metal); R(x + 5, y + 2, 1, 5, P.metalDk); R(x + 2, y + 3, 1, 3, P.metalDk); R(x, y + 6, 6, 1, shade(P.metalDk, -0.15));
+}
 function copier(x, y) {                 // y = top
   R(x, y, 24, 6, '#e9ecef'); R(x + 2, y + 1, 12, 3, '#cfd5db'); R(x + 16, y + 1, 6, 2, '#5d6b7a'); R(x + 17, y + 1, 1, 1, '#64d97b');
   R(x, y + 6, 24, 18, '#d8dde2'); R(x, y + 6, 24, 1, '#f5f7f9'); R(x + 2, y + 9, 20, 3, '#bfc6ce'); R(x + 2, y + 14, 20, 3, '#bfc6ce');
@@ -508,6 +520,12 @@ export function drawWorld(canvas, opts) {
   drawOffice();
   drawServer(); drawMeeting(); drawBench(); drawCeo();
   wallSide(96, 240, 0);
+  for (const b of BASKETS) wastebasket(b.x, b.y, true);
+}
+/** Paint an emptied basket over the full one (fx canvas, cleaners.js). */
+export function paintBasket(canvas, b, dark) {
+  ctx = canvas.getContext('2d'); P = dark ? PAL.dark : PAL.light;
+  wastebasket(b.x, b.y, false);
 }
 
 // ---------- animated layer ----------

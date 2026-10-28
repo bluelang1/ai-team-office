@@ -102,7 +102,7 @@ export function mountBuilding(el, handlers) {
     if (f) car.style.top = `${f.offsetTop + (f.offsetHeight - car.offsetHeight) / 2}px`;
   }
 
-  /** model: { rows, sel, auto, overview, info: {proj: {count, lit, bell}}, sign: {deleg, comp, bell}, ceoWaiting } */
+  /** model: { rows, sel, auto, overview, info: {proj: {count, lit, bell, clean}}, sign: {deleg, comp, bell}, ceoWaiting } */
   function render(m) {
     const sig = JSON.stringify(m.rows.map(r => [r.n, r.projs, r.label]));
     if (sig !== st.sig) {
@@ -110,13 +110,13 @@ export function mountBuilding(el, handlers) {
       list.innerHTML = m.rows.map(r => r.proj
         ? `<button type="button" class="fl" role="option" data-proj="${esc(r.proj)}" title="${esc(`${r.n}층 · ${r.label} (${r.projs.join(', ')})${r.fixed ? '' : ' · 자동 배정'}`)}">
             <span class="fn">${r.n}</span><span class="fw" aria-hidden="true"><i></i><i></i><i></i></span><span class="fl-l">${esc(r.label)}</span>
-            <span class="hc"></span><i class="bell" title="승인 대기"></i></button>`
+            <span class="hc"></span><i class="broom" title="청소 중이에요 (/clear 뒤 정리)"></i><i class="bell" title="승인 대기"></i></button>`
         : `<div class="fl empty" aria-hidden="true"><span class="fn">${r.n}</span><span class="fw"><i></i><i></i><i></i></span><span class="fl-l">빈 층</span></div>`).join('');
     }
     st.rows = m.rows; st.sel = m.sel;
     for (const f of list.querySelectorAll('.fl[data-proj]')) {
       const i = m.info[f.dataset.proj] || {};
-      f.classList.toggle('lit', !!i.lit); f.classList.toggle('ring', !!i.bell);
+      f.classList.toggle('lit', !!i.lit); f.classList.toggle('ring', !!i.bell); f.classList.toggle('clean', !!i.clean);
       f.setAttribute('aria-selected', String(f.dataset.proj === m.sel));
       const hc = f.querySelector('.hc'), txt = i.count ? String(i.count) : '';
       if (hc.textContent !== txt) hc.textContent = txt;

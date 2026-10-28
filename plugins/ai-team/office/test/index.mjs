@@ -11,3 +11,4 @@ import './limits.test.mjs';
 import './ceo-knock.test.mjs';
 import './ceo-report.test.mjs';
 import './start.test.mjs';
+import './cleaners.test.mjs';

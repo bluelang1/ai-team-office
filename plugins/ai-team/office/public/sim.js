@@ -143,3 +143,13 @@ export function simLimits(now = Date.now(), sids = []) {
     }),
   };
 }
+
+/** 청소 이모 in the simulator: `trigger(shown)` asks the app to start cleaning (reducer `clean`). With ?fx=clean
+ *  (`force`) the shown floor is cleaned 2.5 s after start and again every 50 s; otherwise a random floor now and then
+ *  (every 2–4 min). Returns a cancel function. */
+export function cleanings(force, trigger) {
+  let t = 0;
+  const again = () => { t = setTimeout(() => { trigger(!!force); again(); }, force ? 50000 : 120000 + Math.random() * 120000); };
+  if (force) t = setTimeout(() => { trigger(true); again(); }, 2500); else again();
+  return () => clearTimeout(t);
+}

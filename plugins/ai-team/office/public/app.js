@@ -1,6 +1,7 @@
 // AI Team Office v2 — renderer. Reads reducer state (reduce/tick/compliance), usage records and the 대표실 queue;
 // never invents activity. Only ?sim=1 adds made-up data (sim.js), and the UI says so.
-import { initState, reduceAll, tick, compliance, bashTokens, MODELS } from './reducer.js';
+import { initState, reduceAll, tick, compliance, bashTokens, MODELS, clean } from './reducer.js';
+import { Cleaners } from './cleaners.js';
 import { paint, applyTextures, applyIcons } from './sprites.js';
 import { W, H, ROOMS, SEATS, MAIN_SEAT, ELEVATOR_SPOT, DROP_SPOT, AISLE_TOP, chainOf, route, drawWorld, drawFx, drawAmbient } from './world.js';
 import { Ambient } from './ambient.js';
@@ -169,7 +170,14 @@ function connect() {
       usage.addAll(sim.usageHistory()); sceneDirty = true;
       const simSids = () => Object.values(state.floors).flatMap(f => Object.values(f.rooms).map(r => [r.sid, f.proj]));
       ui.limits = sim.simLimits(Date.now(), simSids()); setTimeout(() => { ui.limits = sim.simLimits(Date.now(), simSids()); renderLimits(); sceneDirty = true; kick(); }, 4000);
-      stopSim?.(); stopSim = sim.play(speed, e => { queue.push(e); kick(); }, f => { applyFrame(f); sceneDirty = bldDirty = true; kick(); });
+      stopSim?.();
+      const stopPlay = sim.play(speed, e => { queue.push(e); kick(); }, f => { applyFrame(f); sceneDirty = bldDirty = true; kick(); });
+      // 청소: ?fx=clean cleans the shown floor now and again after each visit; otherwise now and then on a random floor
+      const stopClean = sim.cleanings(FX.includes('clean'), shown => {
+        const floors = Object.keys(state.floors), proj = shown ? ui.floor : floors[Math.floor(Math.random() * floors.length)];
+        if (proj) { state = clean(state, proj, Date.now()); dirtyAll(); }
+      });
+      stopSim = () => { stopPlay(); stopClean(); };
     }
     dirtyAll();
   });
@@ -297,7 +305,8 @@ function renderBuilding(k, list) {
       last = Math.max(last, f.lastTs);
       for (const r of Object.values(f.rooms)) for (const c of Object.values(r.chars)) { if (c.leaveAt == null) count++; if (c.blocked) bell = true; }
     }
-    info[row.proj] = { count, lit: now - last < 30000, bell };
+    const cleaning = row.projs.some(p => Cleaners.active(state.cleaning?.[p], now));
+    info[row.proj] = { count, lit: now - last < 30000, bell, clean: cleaning && (ui.overview || row.proj !== floorKey(ui.floor)) };
   }
   for (const w of list) if (w.prio === HIGH) (info[floorKey(w.proj)] ||= {}).bell = true;
   const high = list.filter(w => w.prio === HIGH).length;
@@ -452,6 +461,7 @@ function placeOf(c, sid, room) {
 }
 
 const busy = {};
+let liftBase = false;
 function syncScene(room) {
   if ((room?.sid ?? null) !== spriteSid) { clearSprites(room?.sid); spriteSid = room?.sid ?? null; }
   const any = Object.keys(state.floors).length > 0;
@@ -508,8 +518,8 @@ function syncScene(room) {
     if (cnt.textContent !== v) cnt.textContent = v;
     cnt.hidden = !v; el.classList.toggle('busy', !!v);
   }
-  const liftOpen = chars.some(c => c.act === 'arriving' || c.act === 'leaving') || [...sprites.values()].some(sp => sp.gone && !sp.fading && !sp.special);
-  scene.querySelector('.elevator').classList.toggle('open', liftOpen);
+  liftBase = chars.some(c => c.act === 'arriving' || c.act === 'leaving') || [...sprites.values()].some(sp => sp.gone && !sp.fading && !sp.special);
+  scene.querySelector('.elevator').classList.toggle('open', liftBase || cleaners.lift);
   fxDirty = true;
 }
 
@@ -627,7 +637,17 @@ function specFrame(sp, now) {
   return { pose, prop, frame, anim, fx };
 }
 let fxDirty = true, fxAt = 0;
-const ambient = new Ambient({ force: new URLSearchParams(location.search).get('fx') || '' });   // ?fx=star,couple forces them (testing)
+const FX = new URLSearchParams(location.search).get('fx') || '';
+const ambient = new Ambient({ force: FX });   // ?fx=star,couple forces them (testing); ?fx=clean: cleaners in the simulator
+
+// ---------------- 청소 이모 after /clear (cleaners.js; reducer s.cleaning[proj]) ----------------
+const cleaners = new Cleaners({ host: spritesEl, reduced: () => reducedMotion.matches });
+/** The cleaning row for the floor a project sits on (several projects may share a floor: the latest one). */
+function cleaningOf(proj) {
+  let best = null;
+  for (const p of rowOf(proj)?.projs || [proj]) { const c = state.cleaning?.[p]; if (c && (!best || c.until > best.until)) best = c; }
+  return best;
+}
 function animate(now) {
   let anim = false;
   for (const sp of sprites.values()) {
@@ -640,11 +660,12 @@ function animate(now) {
   paint($('boss'), { look: 'ceo', model: null, view: 'side', pose: 'sit', seat: 'exec', empty: $('ceo').classList.contains('away'), frame: f });
   for (const fg of figs.values()) paint(fg.cv, fg.spec);
   const night = ambient.step(now, { sky: skyNow(), reduced: reducedMotion.matches });     // shooting stars, park couples
-  if (fxDirty || night || ambient.was || (!reducedMotion.matches && now - fxAt > 240)) {
-    fxDirty = false; fxAt = now; ambient.was = night;
+  if (fxDirty || night || ambient.was || cleaners.fxDirty || (!reducedMotion.matches && now - fxAt > 240)) {
+    fxDirty = false; fxAt = now; ambient.was = night; cleaners.fxDirty = false;
     const taken = new Set();
     for (const [key, id] of seats.keys()) { const sp = sprites.get(id); if (sp && !sp.walking && sp.atKey === key) taken.add(key); }
     drawFx(fxCv, { t: now, dark: isDark(), sky: skyNow(), taken, busy, still: reducedMotion.matches });
+    cleaners.drawFx(fxCv, Date.now(), isDark());
     drawAmbient(fxCv, ambient, now);
   }
   if (night) kick();                                                                    // smooth while something crosses the sky
@@ -1487,8 +1508,11 @@ function frame(now) {
     renderReader();
   }
   renderTicker(now);
-  const moving = move(now), anim = animate(now);
-  if (moving || panelDirty || queue.length || tickerWaiting) kick();
+  const moving = move(now);
+  const sweeping = cleaners.update(ui.overview ? null : cleaningOf(ui.floor), floorKey(ui.floor), S, Date.now());
+  scene.querySelector('.elevator').classList.toggle('open', liftBase || cleaners.lift);
+  const anim = animate(now);
+  if (moving || sweeping || panelDirty || queue.length || tickerWaiting) kick();
   else if (anim) animT = setTimeout(kick, 120);
 }
 

@@ -110,6 +110,9 @@ button { font: inherit; color: inherit; }
 .fl[aria-selected="true"] .hc:not(:empty) { background: var(--bg); color: var(--ink); }
 .fl .hc:not(:empty)::before { content: ""; width: 10px; height: 10px; background: var(--ico-person) center / 100%; image-rendering: pixelated; }
 .fl .bell { display: none; position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px; background: var(--ico-bell) center / 100%; image-rendering: pixelated; }
+.fl .broom { display: none; position: absolute; right: 20px; bottom: 2px; width: 16px; height: 16px; background: #fff3c4 var(--ico-broom) center / 100%; image-rendering: pixelated; box-shadow: var(--px-thin); }
+.fl.clean .broom { display: block; animation: sweepb .8s steps(2) infinite; } .fl.clean:not(.ring) .broom { right: 2px; }
+@keyframes sweepb { 50% { transform: rotate(-14deg); } }
 .fl.ring .bell { display: block; background-color: var(--red); box-shadow: var(--px-thin); animation: ring .5s steps(2) infinite; }
 @keyframes ring { 50% { transform: rotate(-12deg); } }
 .fl[aria-selected="true"] { background: var(--ink); color: var(--bg); }
@@ -230,6 +233,14 @@ button { font: inherit; color: inherit; }
 .char.v-ok .stamp { color: var(--ok); } .char.v-rework .stamp { color: var(--rework); } .char.v-fail .stamp { color: var(--fail); }
 @keyframes stamp { from { transform: rotate(-12deg) scale(2.2); opacity: 0; } }
 .char.boss .obs, .char.boss .pips { display: none; }
+/* 청소 이모 (cleaners.js): not agents — no tag, no card, never catches the pointer */
+.cleaner { position: absolute; left: 0; top: 0; width: calc(24px * var(--s)); height: calc(32px * var(--s)); will-change: transform; pointer-events: none; }
+.cleaner canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+.cleaner.face-left canvas { transform: scaleX(-1); }
+.cleaner .above { position: absolute; left: 50%; bottom: calc(100% - 7px * var(--s)); transform: translateX(-50%); width: max-content; }
+.cleaner.back .above { bottom: calc(100% - 2px * var(--s)); }
+.cleaner.edge-l .above { left: 0; transform: none; } .cleaner.edge-r .above { left: auto; right: 0; transform: none; }
+.cleaner .bubble { max-width: none; background: #fff7e8; color: #3a2a26; box-shadow: var(--px-thin), 2px 2px 0 0 var(--hard); }
 
 /* ---------- 대표실: glass corner office over every floor (positioned on the world's 대표실 by JS) ---------- */
 .ceo-room { position: absolute; z-index: 20; display: flex; flex-direction: column; pointer-events: none; }

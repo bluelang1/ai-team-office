@@ -28,14 +28,22 @@
 //   subagent quiet > HOME_MS (HOME_TOOL_MS in a tool), no SubagentStop
 //                                                  -> goes home: leaving via elevator, then removed
 //   leaving and now-leaveAt > LEAVE_MS             -> character removed, desk freed
+//   now > cleaning.until + CLEAN_GRACE_MS          -> s.cleaning[proj] removed
+//
+// /clear (SessionEnd reason=clear, SessionStart source=clear) -> s.cleaning[proj] = {since, until, n, seed, marks, lastAt}:
+//   the 청소 signal cleaners.js plays on that floor. One /clear sends both events (old + new session) within ~1s:
+//   anything within CLEAN_DEDUPE_MS of the last trigger is the same /clear. A later /clear while cleaning only extends
+//   `until` (n stays, max 3) and appends a mark [at, until]. Lines older than the stream (s.now - CLEAN_MAX_MS) never
+//   start one, and tick(now) drops finished ones, so replaying old logs spawns nobody.
 //
 // Out of order: lines are applied in arrival order; an event older than the character's last ts
 // (late by any amount, typically <2s since hook ts are whole seconds) updates counters/delegations
 // and still applies lifecycle events (SubagentStart/SubagentStop), but never moves a room backwards.
 
-import { jobOf } from './roles.js';
+import { jobOf, hash32 } from './roles.js';
 export const T = { THINK_MS: 3000, STUCK_MS: 60000, DOZE_MS: 180000, STALE_MS: 300000, LEAVE_MS: 5000, FAIL_MS: 3000,
-  HOME_MS: 300000, HOME_TOOL_MS: 600000, PENDING_MS: 600000 };
+  HOME_MS: 300000, HOME_TOOL_MS: 600000, PENDING_MS: 600000,
+  CLEAN_MIN_MS: 30000, CLEAN_SPAN_MS: 15000, CLEAN_MAX_MS: 45000, CLEAN_DEDUPE_MS: 10000, CLEAN_GRACE_MS: 15000, CLEAN_MARKS: 8 };
 export const DESKS = 6;
 export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 
@@ -98,7 +106,7 @@ export function parseLine(line) {
 }
 
 export function initState() {
-  return { now: 0, seq: 0, floors: {}, deleg: [], verdicts: {}, agentModel: {}, ticker: [],
+  return { now: 0, seq: 0, floors: {}, deleg: [], verdicts: {}, agentModel: {}, ticker: [], cleaning: {},
     stats: { direct: 0, delegated: 0, failures: 0, events: 0, permissions: 0 } };
 }
 
@@ -110,7 +118,7 @@ const valid = e => e && typeof e === 'object' && !Number.isNaN(tsOf(e)) &&
 // wrong type are dropped, the event kept. Coerced so that .slice/.startsWith never throw downstream.
 const ID_KEYS = ['ev', 'sid', 'event', 'session_id', 'aid', 'tool', 'ref', 'child', 'tuid', 'agent_id'];
 const STR_KEYS = ['proj', 'atype', 'effort', 'mode', 'resolved', 'ntype', 'trigger', 'msg', 'prompt', 'cwd', 'err',
-  'verdict', 'note', 'model', 'agent_type', 'room'];
+  'verdict', 'note', 'model', 'agent_type', 'room', 'source', 'reason'];
 const SUB_KEYS = ['type', 'model', 'effort', 'desc', 'prompt'];
 const str = v => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : undefined);
 const head = v => { try { const j = JSON.stringify(v); return typeof j === 'string' ? j.slice(0, 120) : null; } catch { return null; } };
@@ -145,6 +153,31 @@ export function reduce(state, e) {
 export function reduceAll(state, events) {
   const s = structuredClone(state);
   for (const e of events) { const n = norm(e); if (n) apply(s, n); }
+  return s;
+}
+
+/** Is this event a /clear? (old session ends with reason clear, the new one starts with source clear) */
+export const isClear = e => (e?.ev === 'SessionEnd' && e.reason === 'clear') || (e?.ev === 'SessionStart' && e.source === 'clear');
+
+/** Start or extend the 청소 signal for a project at time ms (mutates s; see header). */
+function cleanAt(s, proj, ms) {
+  s.cleaning ||= {};
+  if (ms < s.now - T.CLEAN_MAX_MS) return;                                  // an old line: never a new scene
+  const c = s.cleaning[proj], h = hash32(`${proj}|${ms}`), dur = T.CLEAN_MIN_MS + (h >>> 8) % (T.CLEAN_SPAN_MS + 1);
+  if (c && Math.abs(ms - c.lastAt) < T.CLEAN_DEDUPE_MS) return;            // the other half of the same /clear
+  if (c && ms <= c.until) {                                                 // already cleaning: more time, same people
+    c.until = Math.max(c.until, ms + dur); c.lastAt = ms;
+    c.marks.push([ms, c.until]); if (c.marks.length > T.CLEAN_MARKS) c.marks.splice(1, 1);
+    return;
+  }
+  s.cleaning[proj] = { proj, since: ms, until: ms + dur, n: 1 + (h % 3), seed: h, marks: [[ms, ms + dur]], lastAt: ms };
+}
+/** Pure: start (or extend) cleaning on a project's floor at ms — the simulator's ?fx=clean uses it. */
+export function clean(state, proj, ms) {
+  if (typeof proj !== 'string' || !proj || !Number.isFinite(ms)) return state;
+  const s = structuredClone(state);
+  s.now = Math.max(s.now, ms);
+  cleanAt(s, proj, ms);
   return s;
 }
 
@@ -276,6 +309,7 @@ function apply(s, e) {
     const d = s.deleg.find(x => x.child === e.aid);
     if (d && !d.endMs) d.endMs = ms;
   }
+  if (isClear(e)) cleanAt(s, r.proj, ms);
   if (e.ev === 'PostToolUseFailure') s.stats.failures++;
   if (e.ev === 'PermissionRequest' || (e.ev === 'Notification' && e.ntype === 'permission_prompt')) s.stats.permissions++;
 
@@ -325,6 +359,8 @@ function tickerText(e) {
     case 'UserPromptSubmit': return '사람이 지시함';
     case 'SubagentStart': return '엘리베이터 도착';
     case 'SubagentStop': return '작업 끝, 퇴장';
+    case 'SessionStart': return e.source === 'clear' ? '/clear · 새 대화 시작' : 'SessionStart';
+    case 'SessionEnd': return e.reason === 'clear' ? '/clear · 대화 비움' : 'SessionEnd';
     case 'Stop': return '턴 종료, 대기';
     case 'RelayDecided': return `대표실 ${e.answer === 'allow' ? '승인' : e.answer === 'deny' ? '거부' : e.answer === 'instructed' ? '지시' : '답변'}${e.tool && e.answer !== 'instructed' ? ` ${e.tool}` : ''}`;
     default: return e.ev;
@@ -336,6 +372,7 @@ export function tick(state, now) {
   const s = structuredClone(state);
   s.now = now;
   expire(s, now);
+  for (const [p, c] of Object.entries(s.cleaning || {})) if (now > c.until + T.CLEAN_GRACE_MS) delete s.cleaning[p];
   for (const f of Object.values(s.floors)) for (const r of Object.values(f.rooms)) {
     for (const c of Object.values(r.chars)) {
       const home = c.phase === 'tool' ? T.HOME_TOOL_MS : T.HOME_MS;

@@ -12,7 +12,7 @@ Claude Code plugin `ai-team` (marketplace `ai-team-office`): model-routed subage
   - `office/` — the dashboard. Zero dependencies, Node ≥ 20, no build step.
     - `server.mjs` HTTP + SSE on 127.0.0.1:4747; `relay.mjs` CEO-room approve/answer relay; `usage.mjs` token usage from transcripts; `limits.mjs` plan limits/context from statusline JSON; `focus.mjs` bring terminal to front (macOS).
     - `hooks/ceo-relay.sh` PermissionRequest / PreToolUse(AskUserQuestion) hook (opt-in).
-    - `public/` vanilla ES modules: `reducer.js` (pure event→state), `app.js` (scene + panels), `world.js` (rooms/furniture/sky), `sprites.js`, `roles.js`, `seats.js`, `ceo.js`/`ceocard.js` (CEO room), `building.js`/`editor.js` (floors), `charts.js`, `limits.js`, `clock.js`, `ambient.js` (shooting stars, park couples), `secretary.js` (19:00 cat), `sim.js`.
+    - `public/` vanilla ES modules: `reducer.js` (pure event→state), `app.js` (scene + panels), `world.js` (rooms/furniture/sky), `sprites.js`, `roles.js`, `seats.js`, `ceo.js`/`ceocard.js` (CEO room), `building.js`/`editor.js` (floors), `charts.js`, `limits.js`, `clock.js`, `ambient.js` (shooting stars, park couples), `secretary.js` (19:00 cat), `cleaners.js` (청소 이모 after `/clear`), `sim.js`.
     - `test/` node:test suites; `test/home.mjs` gives every suite a temp HOME.
     - `DESIGN.md`, `DESIGN-v2.md` — the design contracts. Update them when behaviour changes.
 
@@ -22,7 +22,7 @@ cd plugins/ai-team/office
 node --test test/                                   # all tests (must stay green)
 HOME=$(mktemp -d) node server.mjs --port 4762       # scratch server, never touches real ~/.claude
 open "http://127.0.0.1:4762/?sim=1&speed=20"        # simulator (fake data)
-# handy URL flags: ?sky=morning|day|evening|night  ?fx=star,couple  ?bye=1&day=YYYY-MM-DD  ?read=1 (first report card in the 크게 보기 drawer)  ?list=1 (대표실 list drawer)
+# handy URL flags: ?sky=morning|day|evening|night  ?fx=star,couple,clean (clean: cleaners on the shown floor, sim only)  ?bye=1&day=YYYY-MM-DD  ?read=1 (first report card in the 크게 보기 drawer)  ?list=1 (대표실 list drawer)
 claude plugin validate . && claude plugin validate plugins/ai-team
 curl -s http://127.0.0.1:4747/healthz | jq '{version,viewers,hiddenViewers,pending}'   # what is running + who can hold relay items
 jq -nc '{session_id:"0f1e2d3c-aaaa-bbbb-cccc-00000000beef",cwd:"/x/relay-test",hook_event_name:"PermissionRequest",tool_name:"Bash",tool_input:{command:"echo test"}}' \

@@ -34,6 +34,10 @@ const LOOKS = {
   sec3: { hair: '#8a4f2a', skin: '#f7d6bd', top: '#d9c3a0', pants: '#e8c9b4', shoe: '#5a3a2a', skirt: '#2f3b5c', blouse: 1, bob: 1 },
   sec4: { hair: '#2d2420', skin: '#eec09c', top: '#1f6f73', pants: '#2e3440', shoe: '#1d2129', blouse: 1, long: 1 },
   sec5: { hair: '#9a4a32', skin: '#f6d2b8', top: '#8e7cc3', pants: '#e8c9b4', shoe: '#3a3044', skirt: '#3d3a48', blouse: 1, long: 1, headset: '#3a3d46' },
+  // 청소 이모 (cleaners.js, after /clear): 두건 headscarf with dots, permed hair at the sides, apron, rubber gloves
+  cleaner1: { cleaner: 1, hair: '#3a2a26', skin: '#efc09a', top: '#8e7cc3', pants: '#5b5f6e', shoe: '#b9a58c', scarf: '#e86a8a', apron: '#f4efe4', glove: '#e8607a' },
+  cleaner2: { cleaner: 1, hair: '#4a3530', skin: '#e9b993', top: '#5f9e86', pants: '#4f5563', shoe: '#a89379', scarf: '#5aa0d8', apron: '#fbe3c2', glove: '#f2c14e' },
+  cleaner3: { cleaner: 1, hair: '#2d2422', skin: '#f2c6a0', top: '#d9775a', pants: '#585c6b', shoe: '#c2ae95', scarf: '#f2b84b', apron: '#e3eef5', glove: '#e8607a' },
 };
 
 function painter(ctx) {
@@ -263,11 +267,114 @@ function drawExec(p, L, spec) {
   if (!f) p(E.hand[0], E.handY[0], L.skin, 1, 1);
 }
 
+// ---------- 청소 이모 (cleaners.js): front view (stand, walk, sweep, bag, talk) and back view (dust, wipe, tidy) ----------
+// spec.prop while walking or standing: broom | duster | spray | bag | null. Props are part of the sprite so the outline
+// wraps them; particles (dust, sparkles) are drawn on the fx canvas by cleaners.js.
+const WOOD = '#9a6b3e', STRAW = '#e2b65a', STRAW_DK = '#b98a34', BAG = '#2f3542', BAG_HI = '#4b5366', RAG = '#7fc4e8', BOTTLE = '#5aa0d8', FEATHER = '#e7a0b8';
+function line(p, x0, y0, x1, y1, c) {                    // 1px Bresenham line in painter units
+  let dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
+  for (let i = 0; i < 64; i++) {
+    p(x0, y0, c);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function cleanerHead(p, L, y) {
+  p(4, y, L.skin, 8, 8); p(11, y, shade(L.skin, -0.12), 1, 8);
+  p(3, y + 3, L.hair, 1, 3); p(12, y + 3, shade(L.hair, -0.15), 1, 3); p(4, y + 3, L.hair, 1, 1); p(11, y + 3, L.hair, 1, 1);   // perm curls
+  p(3, y - 1, L.scarf, 10, 3); p(4, y - 2, L.scarf, 8, 1); p(4, y + 2, shade(L.scarf, -0.15), 8, 1);                          // 두건
+  p(5, y - 1, WHITE); p(8, y, WHITE); p(10, y - 1, WHITE); p(6, y + 1, shade(L.scarf, 0.35));
+  p(13, y + 1, L.scarf, 2, 2); p(14, y + 3, shade(L.scarf, -0.15), 1, 2);                                                    // knot
+  p(5, y + 4, WHITE); p(6, y + 4, EYE); p(9, y + 4, EYE); p(10, y + 4, WHITE);
+  p(5, y + 5, '#f2a0a0'); p(10, y + 5, '#f2a0a0'); p(7, y + 6, '#b0605a', 2, 1);
+}
+function cleanerHeadBack(p, L, y) {
+  p(4, y + 4, L.hair, 8, 3); p(11, y + 4, shade(L.hair, -0.18), 1, 3);
+  p(3, y + 4, L.skin, 1, 2); p(12, y + 4, shade(L.skin, -0.12), 1, 2);
+  p(3, y - 1, L.scarf, 10, 3); p(4, y - 2, L.scarf, 8, 1); p(4, y + 2, L.scarf, 8, 2); p(11, y - 1, shade(L.scarf, -0.15), 1, 5);
+  p(5, y, WHITE); p(9, y + 1, WHITE); p(7, y + 3, WHITE);
+  p(6, y + 4, shade(L.scarf, -0.1), 4, 2); p(6, y + 6, L.scarf, 1, 2); p(9, y + 6, L.scarf, 1, 2);                              // knot + tails at the nape
+}
+function cleanerTorso(p, L, y) {
+  p(4, y, L.top, 8, 8); p(11, y, shade(L.top, -0.15), 1, 8);
+  p(5, y + 2, L.apron, 6, 6); p(5, y, L.apron, 1, 2); p(10, y, L.apron, 1, 2);
+  p(6, y + 5, shade(L.apron, -0.12), 3, 2); p(10, y + 2, shade(L.apron, -0.1), 1, 6);
+}
+function cleanerTorsoBack(p, L, y) {
+  p(4, y, L.top, 8, 8); p(11, y, shade(L.top, -0.18), 1, 8);
+  p(5, y, L.apron, 1, 5); p(10, y, L.apron, 1, 5); p(4, y + 5, L.apron, 8, 1);                                                 // straps + waist string
+  p(7, y + 4, L.apron, 2, 3); p(6, y + 6, L.apron, 1, 2); p(9, y + 6, L.apron, 1, 2);                                          // bow
+}
+/** Arm: sleeve then rubber glove. */
+function cArm(p, L, x, y, len = 8) { p(x, y, L.top, 4, len - 2); p(x + 3, y, shade(L.top, -0.15), 1, len - 2); p(x, y + len - 2, L.glove, 4, 2); }
+/** Raised arm: glove on top (holding the duster or the rag), sleeve down to the shoulder. */
+function cArmUp(p, L, x, y, len = 8) { p(x, y, L.glove, 4, 2); p(x, y + 2, L.top, 4, len - 2); p(x + 3, y + 2, shade(L.top, -0.15), 1, len - 2); }
+function cLegs(p, L, liftL = 0, liftR = 0) {
+  for (const [x, l] of [[4, liftL], [8, liftR]]) { const b = 24 - l; p(x, 16, L.pants, 4, b - 18); p(x, b - 2, L.shoe, 4, 2); }
+  p(7, 16, shade(L.pants, -0.2), 1, 6);
+}
+const CPROP = {
+  broom(p, by) { p(14, by - 6, WOOD, 1, 16); p(13, by + 10, STRAW, 3, 4); p(12, by + 12, STRAW, 5, 2); p(12, by + 13, STRAW_DK, 5, 1); },
+  duster(p, by) { p(14, by - 1, WOOD, 1, 8); p(13, by - 5, FEATHER, 3, 4); p(12, by - 4, FEATHER, 5, 2); p(14, by - 6, shade(FEATHER, -0.15)); },
+  spray(p, by) { p(13, by + 3, BOTTLE, 3, 5); p(13, by + 1, '#e8e8ee', 2, 2); p(15, by + 1, '#e8e8ee'); p(14, by + 4, shade(BOTTLE, 0.3), 1, 3); },
+  bag(p, by) { p(12, by + 5, BAG, 6, 8); p(13, by + 3, BAG, 3, 2); p(13, by + 6, BAG_HI, 1, 5); p(16, by + 12, shade(BAG, -0.3), 2, 1); },
+};
+function drawCleaner(p, L, spec, f) {
+  const pose = spec.pose || 'stand', back = spec.seat === 'standback', by = 8, hy = 0;
+  if (back) {
+    p(4, 16, L.pants, 4, 6); p(8, 16, shade(L.pants, -0.1), 4, 6); p(4, 22, L.shoe, 4, 2); p(8, 22, L.shoe, 4, 2);
+    if (pose === 'dust') {                                   // feather duster swung left/right over the shelf or monitor
+      const dx = f ? 2 : -1;
+      cArm(p, L, 0, by, 8); cArmUp(p, L, 12, by - 7, 8);
+      p(14 + dx, by - 12, WOOD, 1, 5);
+      p(12 + dx, by - 15, FEATHER, 5, 3); p(13 + dx, by - 16, FEATHER, 3, 1); p(13 + dx, by - 13, shade(FEATHER, -0.15), 3, 1);
+    } else if (pose === 'wipe') {                            // rag in circles on the glass, spray bottle in the other hand
+      const [dx, dy] = [[0, 0], [1, -1], [0, -2], [-1, -1]][f % 4];
+      cArm(p, L, 0, by, 8); cArmUp(p, L, 12 + dx, by - 7 + dy, 8);
+      p(12 + dx, by - 9 + dy, RAG, 4, 3); p(13 + dx, by - 9 + dy, shade(RAG, 0.3), 2, 1);
+      p(-2, by + 4, BOTTLE, 3, 5); p(-2, by + 2, '#e8e8ee', 2, 2); p(-1, by + 5, shade(BOTTLE, 0.3), 1, 3);
+    } else if (pose === 'tidy') {                            // both hands at the counter, a cup lifted every other beat
+      cArm(p, L, 0, by + (f ? 0 : -3), 7); cArm(p, L, 12, by + (f ? -3 : 0), 7);
+      if (f) { p(13, by - 6, WHITE, 3, 3); p(13, by - 6, '#d64545', 3, 1); } else p(0, by - 5, RAG, 4, 2);
+    } else { cArm(p, L, 0, by, 8); cArm(p, L, 12, by, 8); }
+    cleanerTorsoBack(p, L, by);
+    cleanerHeadBack(p, L, hy);
+    return;
+  }
+  let liftL = 0, liftR = 0, aL = 0, aR = 0, bob = 0;
+  if (pose === 'walk') { [liftL, liftR] = WALK.lift[f % 4]; bob = WALK.bob[f % 4]; [aL, aR] = WALK.arm[f % 4]; }
+  const y = by + bob;
+  cLegs(p, L, liftL, liftR);
+  if (pose === 'sweep') {                                    // both hands on a broom slanting down-left, bristles swishing at the feet
+    cArm(p, L, 12, y, 5); p(0, y + 1, L.top, 4, 5); p(3, y + 1, shade(L.top, -0.15), 1, 5);
+  } else if (pose === 'bag') {                               // holding a trash bag open beside the basket, bag fills up
+    cArm(p, L, 0, y, 8); cArm(p, L, 12, y + 2, 6);
+    const g = f ? 1 : 0;
+    p(13, y + 6 - g, BAG, 6, 9 + g); p(12, y + 7, BAG, 1, 6 + g); p(14, y + 7, BAG_HI, 1, 5); p(13, y + 5 - g, BAG_HI, 6, 1);
+  } else if (pose === 'talk') {                              // hand on the lower back: 아이고 허리야
+    cArm(p, L, 0, y, 8); p(12, y + 2, L.top, 3, 4); p(12, y + 5, L.glove, 2, 2);
+  } else {
+    cArm(p, L, 0, y + aL, 8); cArm(p, L, 12, y + aR, 8);
+  }
+  cleanerTorso(p, L, y);
+  cleanerHead(p, L, y - 8);
+  if (pose === 'sweep') {                                    // the handle crosses in front of her, from the right glove down to the bristles
+    const bx = [-2, 0, 2, 0][f % 4];
+    line(p, 15, y + 1, 2 + bx, 19, WOOD);
+    p(bx - 1, 20, STRAW, 6, 3); p(bx - 2, 22, STRAW, 8, 2); p(bx - 2, 23, STRAW_DK, 8, 1);
+    p(3, y + 5, L.top, 3, 2); p(6, y + 6, L.glove, 2, 2); p(12, y + 3, L.glove, 2, 2);   // both hands on the handle
+  }
+  if (pose !== 'sweep' && pose !== 'bag') CPROP[spec.prop]?.(p, y);
+}
+
 /** Draw one frame. spec: { look, model, pose: stand|walk|type|read|hand|sit|bow, seat?: desk|back|standback|exec (side view:
  *  the 대표 in his chair; `empty` = chair only), view?: side, frame, prop, fx } */
 export function drawChar(ctx, spec) {
   const L = LOOKS[spec.look] || LOOKS.staff, p = painter(ctx), f = spec.frame | 0;
   const pose = spec.pose || 'stand';
+  if (L.cleaner) { drawCleaner(p, L, spec, f); outline(ctx); return; }
   if (spec.view === 'side' && spec.seat === 'exec') { drawExec(p, L, spec); outline(ctx); return; }
   if (spec.view === 'side') { drawSide(p, L, spec); const fx = FX[spec.fx]; if (fx) fx(p); outline(ctx); return; }
   if (spec.seat === 'back' || spec.seat === 'standback') {
@@ -398,6 +505,7 @@ const ICONS = {
   chart: ['........', '......k.', '.....kgk', '..k..kgk', '.kCk.kgk', '.kCkkkgk', '.kCkokgk', 'kkkkkkkk'],
   scroll: ['.kkkkkk.', 'kwwwwwwk', '.kwLLwk.', '.kwwwwk.', '.kwLLwk.', '.kwwwwk.', 'kwwwwwwk', '.kkkkkk.'],
   clock: ['..kkkk..', '.kwwwwk.', 'kwwkwwwk', 'kwwkwwwk', 'kwwkkkwk', 'kwwwwwwk', '.kwwwwk.', '..kkkk..'],
+  broom: ['......kk', '.....kbk', '....kbk.', '...kbk..', '.kkkkk..', 'kyyyyyk.', 'kyoyoyk.', '.kkkkk..'],
   person: ['..kkkk..', '..ksskk.', '..kssk..', '...kk...', '.kCCCCk.', '.kCCCCk.', '..kLLk..', '..k..k..'],
 };
 export function iconURL(name) {

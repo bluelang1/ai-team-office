@@ -24,6 +24,7 @@ A Claude Code plugin that turns your session into a model-routed AI team: a Fabl
 - **Plan limits and context.** The 5-hour and 7-day plan limits plus context usage per session, taken from the statusline JSON.
 - **Token usage charts** per model and per day.
 - **19:00 cat secretary** who reminds you to wrap up for the day.
+- **Cleaners after `/clear`**: 1–3 cleaners tidy that project's floor for ~30–45 s (sweep, dust, empty the bins, wipe the glass), with a broom on the floor's row in the building. Needs sessions started after the 0.2.12 hook update.
 
 ### Optional extras (opt-in)
 
@@ -153,6 +154,7 @@ MIT, see [LICENSE](LICENSE).
 - **터미널 포커스**: 세션의 터미널 창을 앞으로(`/focus`, macOS 전용).
 - **플랜 한도·컨텍스트**: 5시간/7일 한도와 세션별 컨텍스트(상태줄 JSON 기반).
 - **토큰 사용량 차트**, **19:00 고양이 비서**.
+- **`/clear` 뒤 청소 이모**: 그 프로젝트 층에 1–3명이 와서 30–45초 동안 쓸고 닦고 휴지통을 비워요. 다른 층을 보고 있으면 건물 그 층 줄에 빗자루가 떠요. 0.2.12 훅 업데이트 뒤에 시작한 세션부터 보여요.
 
 선택(opt-in) 기능: `/ai-team:ai-team-setup` 이 "대표실 relay"(`office/hooks/ceo-relay.sh`), "대표실 지시 보내기"(Stop 훅 `office/hooks/ceo-stop.sh`), "플랜 한도 표시"(상태줄 래퍼)를 보여주고, 명시적으로 yes 할 때만 백업 후 `~/.claude/settings.json` 에 병합합니다. relay 는 대시보드 탭이 없으면 즉시 비켜서고, 대시보드에서만 답하며, `OFFICE_RELAY_DISABLE=1` 로 끌 수 있습니다. 기다리는 방식:
 - **승인**: 터미널과 대시보드에 **동시에** 떠요. 먼저 답한 쪽이 이기고(터미널에서 답하면 카드가 닫힘), 붙잡아도 터미널을 막지 않아서 기본 대기는 최대 9분(훅 `timeout` 600).

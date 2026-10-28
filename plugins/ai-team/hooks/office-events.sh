@@ -39,6 +39,9 @@ jq -c --arg ts "$TS" '
         else null end),
    tty:(.tty // null),
    trigger:(.trigger // null),
+   # /clear: SessionStart source (startup|resume|clear|compact), SessionEnd reason (clear|logout|prompt_input_exit|other)
+   source:(if .hook_event_name=="SessionStart" and (.source|type)=="string" then (.source|head(40)) else null end),
+   reason:(if .hook_event_name=="SessionEnd" and (.reason|type)=="string" then (.reason|head(40)) else null end),
    ok:(if .hook_event_name=="PostToolUseFailure" then false else null end),
    err:(.error|head(200))
   } | with_entries(select(.value!=null))' >> "$LOG" 2>/dev/null || true

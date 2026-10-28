@@ -7,7 +7,7 @@ Claude Code 메인 세션(Fable)과 서브에이전트(opus/sonnet/haiku)가 **�
 
 ## 데이터 소스 (이미 설치됨, 수정 금지)
 - `~/.claude/logs/office-events.jsonl` — 훅 `~/.claude/hooks/office-events.sh` 가 12개 이벤트에서 1줄씩 append.
-  필드: `ts ev sid proj cwd aid atype tool effort mode dur target sub{type,model,effort,desc,prompt} child resolved prompt msg ntype trigger ok err`
+  필드: `ts ev sid proj cwd aid atype tool effort mode dur target sub{type,model,effort,desc,prompt} child resolved prompt msg ntype trigger source reason ok err` (`source`: SessionStart, `reason`: SessionEnd — `/clear` 이면 둘 다 `clear`)
   - `aid` 없음 = 메인 세션 자신의 활동. `aid` 있음 = 그 서브에이전트의 활동.
   - `ev=PreToolUse tool=Agent` 의 `sub` = 위임 의도(모델/effort). 직후 `PostToolUse` 의 `child`/`resolved` = 실제 agent_id/실제 모델.
   - `SubagentStart/Stop` 에 `aid atype`. Stop 에 `msg`(마지막 메시지 머리).
@@ -76,7 +76,7 @@ Claude Code 메인 세션(Fable)과 서브에이전트(opus/sonnet/haiku)가 **�
 | 스프라이트를 코드로 생성(이미지 자산 0) | alminisl/agent-office, Cubicle | CSS/SVG 캐릭터. 외부 이미지 금지 |
 | 엘리베이터 등·퇴장 | @cowboy76, alminisl | 위임 시작/종료 |
 | 안전: 127.0.0.1 바인딩, 읽기 전용, 토큰 0 소모, 경로 가리기 옵션 | Cubicle `--redact`, Claude-Office | `--redact` 는 홈 경로를 `~` 로, 명령 인자 마스킹 |
-| 가짜 활동 금지(랜덤 이벤트·잡담 없음) | agent-virtual-office 원칙 | idle 애니는 숨쉬기·커피 정도만, 상태와 무관함을 명확히 |
+| 가짜 활동 금지(랜덤 이벤트·잡담 없음) | agent-virtual-office 원칙 | idle 애니는 숨쉬기·커피 정도만, 상태와 무관함을 명확히. 예외: 관측한 `/clear` 뒤의 청소 이모(에이전트 아님, 명패·카드·인원 수 없음, DESIGN-v2 참고) |
 
 **우리만의 차별점**(다른 구현에 없음): 모델 분배 준수 계기판. 위임마다 "의도 모델 vs 실제 모델" ✓/✗, 메인(Fable) 직접 도구 호출 비율, 판정(ok/rework/fail) 스탬프와 모델별 재작업률. 이게 이 대시보드의 존재 이유다.
 
