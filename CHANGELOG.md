@@ -86,3 +86,7 @@
 - Hook: `office-events.sh` records `source` (SessionStart) and `reason` (SessionEnd). Running sessions keep the old hook until restarted, so cleaners show up for sessions started after the update
 - Simulator: `?fx=clean` cleans the shown floor (again every 50 s); plain `?sim=1` cleans a random floor every 2–4 min
 - Reduced motion: no dust or sparkles, no walk cycle (cleaners appear at each spot)
+
+## 0.2.13 — 2026-12-22
+- Reviewer: reads review checklists first (`*.md` in the project's `.claude/review/` and in `~/.claude/review/`), goes through the items that apply, and reports which sections it checked and which it skipped
+- Reviewer: looks beyond the diff - sibling code paths that need the same change, existing helpers the change duplicates, and the same code repeated across a stack or a set of related PRs
